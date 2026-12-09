@@ -1,0 +1,5 @@
+# Local patch layer for the `@local/dsh-session-purge` bundle.
+- insert:
+    - id: session-purge
+      name: "@local/dsh-session-purge"
+      config: {}

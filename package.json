@@ -1,0 +1,59 @@
+{
+  "name": "@local/dsh-session-purge",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "One-click cleanup for old DSH sessions: a sidebar button that deletes every session except the one you are using.",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "cordis-plugin",
+    "sessions",
+    "cleanup"
+  ],
+  "license": "MIT",
+  "author": "lyw6263",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lyw6263/dsh-session-purge.git"
+  },
+  "homepage": "https://github.com/lyw6263/dsh-session-purge#readme",
+  "bugs": {
+    "url": "https://github.com/lyw6263/dsh-session-purge/issues"
+  },
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./docs/*": "./docs/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs"
+  ],
+  "scripts": {
+    "test": "node test/unit-host.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-api-remotes"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-api-gateway/client"
+      ]
+    }
+  }
+}

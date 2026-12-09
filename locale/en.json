@@ -1,0 +1,4 @@
+{
+  "meta.title": "Session cleanup",
+  "meta.description": "Adds a sidebar footer button that deletes every session except the one you are reading."
+}

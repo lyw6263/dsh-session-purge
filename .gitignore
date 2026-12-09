@@ -1,0 +1,10 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+dist/
+.vscode/
+.idea/
+*.tgz
+package-lock.json
+pnpm-lock.yaml
