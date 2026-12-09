@@ -1,127 +1,88 @@
-# dsh-session-purge
+# 清理旧对话（dsh-session-purge）
 
-One-click cleanup for old **DeepSeek Harness (DSH)** sessions: a small button at the
-bottom of the sidebar that deletes every session **except the one you are currently
-using** — including the session directories on disk — so the session list stops
-growing forever.
+> English: [README.en.md](README.en.md)
 
-一个给 [DeepSeek Harness](https://github.com/deepseek-ai) 用的清理插件：侧边栏底部多一个
-垃圾桶按钮，点一下就把「除当前对话以外」的旧对话（含磁盘上的会话目录）全部删掉。
+给 DeepSeek Harness（简称 DSH）用的小插件。它会在侧边栏底部加一个垃圾桶按钮，
+点一下就把**除了你正在用的那个对话之外**的旧对话全部删掉，磁盘上的会话目录也一起删，
+不然对话列表会一直变长。
 
 ```
-┌ session list ────────────────┐
+┌ 对话列表 ────────────────────┐
 │  …                           │
 │                              │
 ├──────────────────────────────┤
-│  🗑  ⚙  ⋯  ← new button here  │
+│  🗑  ⚙  ⋯   ← 新按钮在这里    │
 └──────────────────────────────┘
 ```
 
-## What it does / 功能
+## 它能做什么
 
-- **A button in the sidebar footer** (`sidebar.footer.action` slot) next to 更多/设置.
-  Hovering shows the title `清理旧对话 / Purge old sessions`.
-- **Keeps the session you have open.** The id comes from the sessions store
-  (`retainedBy.mainView`), so it works no matter which route the app is on.
-- **Skips live sessions.** Anything the host still has loaded (running or parked) is
-  never touched — that includes parallel subagent sessions.
-- **Deletes from disk.** The session *directory* under `$DSH_HOME/sessions/<project>/<session>/`
-  is removed recursively, so the data is really gone (the API only removes the row).
-- **Two slash commands** for keyboard/automation use:
-  - `/purge-old` — clean up now (asks for confirmation when clicked from the button;
-    the slash command runs directly).
-  - `/purge-sessions` — alias.
-  - `/purge-old --dry-run` — preview only: prints how many sessions would go and how
-    much space they take, deletes nothing.
-- **Safety valve.** If the current session cannot be determined, it deletes **nothing**
-  and returns an error instead of wiping everything.
+- 侧边栏底部、设置按钮旁边多一个按钮，鼠标放上去显示「清理旧对话」。
+- **保留你当前打开的那个对话**，不管你现在停在哪个页面都不会删错。
+- **跳过还在运行中的对话**（包括后台的、子代理的），只删确定已经结束的。
+- **真的删磁盘**，不是只从列表里隐藏，所以空间会释放出来。
+- 也会顺便在输入框里支持两个命令：
+  - `/purge-old`：立刻清理（点按钮会先弹确认框，用命令则直接执行）。
+  - `/purge-sessions`：上一行的别名。
+  - `/purge-old --dry-run`：只看不删，告诉你将会删掉几个、能省多少空间。
+- **兜底保护**：如果判断不出你正在用哪个对话，它一个都不删，直接报错返回，
+  绝不会把列表清空。
 
-## Install / 安装
+## 安装
 
-The plugin is a normal DSH profile bundle (host half + web client half). It is not on
-npm — clone it and link it into your profile:
-
-```bash
-git clone https://github.com/lyw6263/dsh-session-purge.git
-```
-
-1. Link it as a dependency of your profile (default profile: `~/.dsh/profiles/desktop`):
+1. 把仓库克隆到本地：
 
    ```bash
-   cd ~/.dsh/profiles/desktop
-   # pnpm/npm/bun — whichever your DSH install uses for the profile
-   pnpm add link:/absolute/path/to/dsh-session-purge
+   git clone https://github.com/lyw6263/dsh-session-purge.git
    ```
 
-   With pnpm, `link:` copies; a junction/symlink into
-   `profiles/<name>/node_modules/@local/dsh-session-purge` works too and lets you
-   `git pull` without reinstalling.
+2. 把它链接进你的 DSH 配置目录（默认是 `~/.dsh/profiles/desktop`）。
+   在 Windows 上可以直接建一个目录联接，这样以后 `git pull` 就能生效：
 
-2. Add the bundle to `dsh.profile.bundles` in `profiles/<name>/package.json`:
-
-   ```json
-   {
-     "dsh": {
-       "profile": {
-         "bundles": [
-           "@deepseek-ai/dsh-bundle-core",
-           "…",
-           "@local/dsh-session-purge"
-         ]
-       }
-     }
-   }
+   ```powershell
+   cmd /c mklink /J "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\@local\dsh-session-purge" "D:\路径\dsh-session-purge"
    ```
 
-3. Restart the app (host-side plugin code is loaded once at startup; the web half
-   hot-reloads on refresh).
+3. 打开 `~/.dsh/profiles/desktop/package.json`，在 `dsh.profile.bundles` 数组末尾
+   加一行 `"@local/dsh-session-purge"`。
 
-To uninstall: disable it in 设置 → 插件 (or remove the entry from `bundles`) and delete
-the `node_modules` link.
+4. 重启 DSH 应用（后端部分只在启动时加载一次；界面部分刷新页面即可）。
 
-## Usage / 用法
+想卸载的话：到「设置 → 插件」里关掉它，或者把上面加的那一行删掉，再删掉链接的目录。
 
-- Click the button in the sidebar footer. A native confirm dialog lists what will
-  happen; cancel to do nothing.
-- Or type `/purge-old` in the composer.
-- The button reports the result inline for a few seconds, e.g.
-  `已清理 12 个旧对话，释放 431.2 MB。`
-- Clicking it with no session open shows `请先打开一个对话再清理。` — nothing is deleted.
+## 怎么用
 
-## How it works / 实现
+- 点侧边栏底部的垃圾桶按钮，会先弹一个确认框，写清楚会发生什么；点取消就什么也不做。
+- 也可以在输入框里直接敲 `/purge-old`。
+- 清理完按钮上方会显示一行结果，比如「已清理 12 个旧对话，释放 431.2 MB。」，几秒后自动消失。
+- 如果还没打开任何对话就点它，会提示「请先打开一个对话再清理。」，不会删东西。
 
-| Part | File | Role |
+## 想改代码的话
+
+| 部分 | 文件 | 作用 |
 | --- | --- | --- |
-| Host | `lib/index.js` | Registers the slash commands, scans `$DSH_HOME/sessions`, decides what is safe to delete, removes directories, emits `api-session/removed` so the sidebar drops the rows. |
-| Client | `lib/client.js` | Renders the footer button, reads the active session id from the sessions store, calls the `commands/execute` Remote. |
-| Config | `cordis.patch.yml` | Inserts the plugin into the profile tree. |
+| 后端 | `lib/index.js` | 注册命令、扫描会话目录、判断哪些能删、删除目录、通知界面刷新列表。 |
+| 前端 | `lib/client.js` | 画出那个按钮、取当前对话的 id、调用内置的 `commands/execute` 接口。 |
+| 配置 | `cordis.patch.yml` | 把插件插进 DSH 的插件树。 |
 
-Notes for anyone hacking on it:
+几个容易踩的坑，已经写进代码注释里了：
 
-- Host code must declare its services: `const inject = ["commands"]` and
-  `export { apply, inject }`. Without it cordis fails the fiber with
-  `cannot get property "commands" without inject` and the commands silently never
-  register. Sibling services are reached through `ctx.get(name)`, which cannot throw
-  that proxy error.
-- Session directory names are encoded (`~XXXX` per code unit, `--` for separators).
-  The plugin decodes them back into ids before comparing, and compares against the
-  **session id**, not the directory name.
-- `lib/client.js` is intentionally pure ASCII: the GUI concatenates local client
-  bundles and non-ASCII bytes get mangled into a `SyntaxError`, which makes the whole
-  bundle silently not activate. Chinese strings are written as `\uXXXX` escapes.
-- The button text/dialogs live in `MESSAGES` / `CONFIRM_TEXT` at the top of
-  `lib/client.js`.
+- 后端插件必须写 `const inject = ["commands"]` 并 `export { apply, inject }`。少这一句，
+  DSH 会报 `cannot get property "commands" without inject`，命令静默不注册，按钮点了没反应。
+- 会话目录名是编码过的（中文会变成 `~XXXX`），插件会先解码再和会话 id 比较。
+- `lib/client.js` 必须保持纯 ASCII：DSH 拼接前端插件代码时，非 ASCII 字符会变成乱码
+  并导致整段脚本报错、插件静默不加载。所以里面的中文都写成 `\uXXXX` 转义。
+- 按钮文案和确认框文字都在 `lib/client.js` 顶部的 `MESSAGES` / `CONFIRM_TEXT` 里。
 
-## Development / 开发
+## 开发与测试
 
 ```bash
-# host-side unit tests: fake sessions tree + fake cordis ctx, no dependencies
-npm test        # or: node test/unit-host.mjs
+# 后端单元测试：假会话目录 + 假 DSH 上下文，不依赖任何第三方库
+npm test        # 或者 node test/unit-host.mjs
 ```
 
-`docs/DETAIL.md` documents the contracts this plugin depends on (slot props, Remote
-signature, event relay) and the bugs that were fixed along the way.
+更细的实现说明见 [docs/DETAIL.md](docs/DETAIL.md)。
 
-## License
+## 许可
 
-MIT — see [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。
