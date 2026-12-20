@@ -1,15 +1,17 @@
 {
   "name": "@local/dsh-session-purge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
-  "description": "One-click cleanup for old DSH sessions: a sidebar button that deletes every session except the one you are using.",
+  "description": "One-click cleanup for old DSH sessions, with a preview step, a 7-day trash, and /purge-undo.",
   "keywords": [
     "dsh",
     "deepseek-harness",
     "cordis",
     "cordis-plugin",
     "sessions",
-    "cleanup"
+    "cleanup",
+    "trash",
+    "undo"
   ],
   "license": "MIT",
   "author": "lyw6263",

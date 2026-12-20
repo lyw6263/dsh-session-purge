@@ -97,7 +97,7 @@ Chinese string literal in `lib/client.js` becomes mojibake and the whole script 
 with `SyntaxError`, making the plugin silently inactive. All Chinese text in
 `lib/client.js` is written as `\uXXXX` escapes; keep it that way.
 
-## 4. Deleting a session
+## 4. Where a session lives on disk
 
 A session on disk is `$DSH_HOME/sessions/<projectKey(cwd)>/<encodeSegment(sessionId)>/`
 containing `session.v<N>.jsonl[.zstd]` files.
@@ -119,21 +119,77 @@ containing `session.v<N>.jsonl[.zstd]` files.
   Declared in `dsh-api-remotes` as `{ mode: "emit", resources: { session: (id) => id } }`
   and handled on the client by the session controller.
 
-## 5. Safety rules
+## 5. The trash, and why it is a `rename()`
+
+A session directory can be large, and `rm -rf` is not undoable. Since the session dir
+and the trash dir live on the same volume, the plugin moves a whole session directory
+with one `rename()` — cheap and atomic enough — and records the move in
+`<trashRoot>/<stamp>/manifest.json`:
+
+```json
+{ "stamp": "20261220-211503-812", "createdAt": 1766235603812,
+  "items": [{ "sessionId": "session-ccc", "projectDir": "…", "dirName": "…", "bytes": 4096 }] }
+```
+
+- `trashRoot()` is `$DSH_HOME/sessions/.purge-trash` (inside the sessions root on
+  purpose, so `rename` stays on one volume). `scan()` skips it by name.
+- If the trash root cannot be created, the purge **refuses** and returns an error. It
+  never falls back to `rm`, because that would silently downgrade "recoverable" to
+  "gone". `--no-trash` is the explicit opt-out.
+- `undo()` reads the newest batch (or `--stamp`), moves each item back, and only deletes
+  the batch directory when **every** item came back. A locked file leaves the batch in
+  place so the next `/purge-undo` can retry.
+- `pruneTrash()` runs at the start of each purge and drops batches older than
+  `trashRetentionDays` (default `7`, clamped to `0…3650`). `0` means *never prune*: the
+  plugin should not destroy data on a timer it was not asked to run.
+- `listTrash()` reads the manifests, so `/purge-undo --list` can show stamp, count and
+  size without walking the payload.
+
+## 6. Flags
+
+`parseFlags(rawInput)` is shared by every command, so the button and the composer cannot
+drift apart:
+
+| flag | effect |
+| --- | --- |
+| `--dry-run` | plan only, print the numbers, touch nothing |
+| `--keep=N` | additionally keep the newest N sessions (clamped to 1000) |
+| `--project-only` | restrict candidates to the current session's project directory |
+| `--no-trash` | skip the trash and `rm` directly |
+| `--list` | `/purge-undo` only: list batches instead of restoring |
+
+`projectOnly` is applied inside `planOf()`, after the "keep current + keep live" set is
+computed, using `projectDirOf(currentSessionId)`.
+
+## 7. Safety rules
 
 - Keep: the invoking session, plus everything `ctx.sessions.list()` /
   `ctx.agents.list()` still knows about (running turns, parked subagents).
 - If neither of those yields a current session, **refuse** (`blocked`) rather than
   deleting everything.
 - `--dry-run` prints the plan without touching the disk; the tests use it.
+- Prefer the trash. Without it, a mis-click costs the user real conversations, and the
+  GUI offers no undo.
 
-## 6. Tests
+## 8. Tests
 
 `test/unit-host.mjs` builds a fake sessions tree in `os.tmpdir()` plus a fake cordis
 `ctx`, then asserts: encoding round trip, keep-current / keep-live / delete-unused,
 non-session directories untouched, CJK project directories removed, decoded ids in the
 `api-session/removed` payload, `blocked` deletes nothing, preview deletes nothing and
-scans once, `keepLatest`, and a missing sessions root not being an error.
+scans once, `keepLatest`, a missing sessions root not being an error, four registered
+commands, trash batch contents (count + bytes), undo restoring both projects, an emptied
+batch after undo, `/purge-empty`, `projectOnly` scoping, flag parsing, retention `0`
+keeping the batch, and an aged batch (manifest `createdAt` backdated) being pruned by
+the next purge while the fresh one survives.
+
+## 9. Client half notes
+
+- The button does two round trips: `execute(sessionId, "/purge-old --dry-run", [])` for
+  the numbers, then `execute(sessionId, "/purge-old", [])` after the user confirms. If
+  the preview text contains `没有需要清理`, no dialog is opened at all.
+- `event.shiftKey` is read in the slot's `onClick` to add `--project-only`.
+- Keep `lib/client.js` pure ASCII after every edit; see §3 "ASCII only".
 
 ```bash
 npm test        # or: node test/unit-host.mjs

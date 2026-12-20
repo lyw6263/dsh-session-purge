@@ -1,4 +1,4 @@
 {
   "meta.title": "Session cleanup",
-  "meta.description": "Adds a sidebar footer button that deletes every session except the one you are reading."
+  "meta.description": "Adds a sidebar footer button that previews how many old sessions would be removed, moves them into a 7-day trash on confirm (restore with /purge-undo), and only touches the current project when you Shift-click."
 }

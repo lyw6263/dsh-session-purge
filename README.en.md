@@ -3,9 +3,9 @@
 > 简体中文说明见 [README.md](README.md)
 
 One-click cleanup for old **DeepSeek Harness (DSH)** sessions: a small button at the
-bottom of the sidebar that deletes every session **except the one you are currently
-using** — including the session directories on disk — so the session list stops
-growing forever.
+bottom of the sidebar that moves every session **except the one you are currently
+using** into a 7-day trash — session directories included — and can put them back if
+you clicked too fast.
 
 ```
 ┌ session list ────────────────┐
@@ -20,18 +20,25 @@ growing forever.
 
 - **A button in the sidebar footer** (`sidebar.footer.action` slot) next to settings.
   Hovering shows the title `清理旧对话 / Purge old sessions`.
+- **Preview first, delete second.** The first click only asks the host what *would*
+  happen; the confirm dialog says how many sessions and how much space are at stake.
+  If there is nothing to clean, it says so instead of opening a dialog that does nothing.
+- **Nothing is erased immediately.** Removed sessions are moved into
+  `$DSH_HOME/sessions/.purge-trash/<stamp>/` and stay there for 7 days:
+  `/purge-undo` puts the newest batch back, `/purge-empty` drops the trash for good.
 - **Keeps the session you have open.** The id comes from the sessions store
   (`retainedBy.mainView`), so it works no matter which route the app is on.
 - **Skips live sessions.** Anything the host still has loaded (running or parked) is
   never touched — that includes parallel subagent sessions.
-- **Deletes from disk.** The session *directory* under `$DSH_HOME/sessions/<project>/<session>/`
-  is removed recursively, so the data is really gone (the API only removes the row).
-- **Two slash commands** for keyboard/automation use:
-  - `/purge-old` — clean up now (asks for confirmation when clicked from the button;
-    the slash command runs directly).
+- **Shift-click narrows the blast radius** to the project you are currently in.
+- **Four slash commands** for keyboard/automation use:
+  - `/purge-old` — clean up now (the button previews first; the slash command runs
+    directly with the same safety rules).
   - `/purge-sessions` — alias.
-  - `/purge-old --dry-run` — preview only: prints how many sessions would go and how
-    much space they take, deletes nothing.
+  - `/purge-undo [--list]` — restore the newest trash batch, or list the batches.
+  - `/purge-empty` — empty the trash and actually free the disk space.
+  - Flags: `--dry-run` (preview), `--keep=N` (keep the newest N regardless),
+    `--project-only` (current project only), `--no-trash` (delete without a trash copy).
 - **Safety valve.** If the current session cannot be determined, it deletes **nothing**
   and returns an error instead of wiping everything.
 
@@ -78,19 +85,40 @@ delete the `node_modules` link.
 
 ## Usage
 
-- Click the button in the sidebar footer. A native confirm dialog lists what will
-  happen; cancel to do nothing.
-- Or type `/purge-old` in the composer.
+- Click the button in the sidebar footer: the first click is a preview, and the confirm
+  dialog states how many sessions and how much space are about to go. Cancel to do nothing.
+- Shift-click it to clean only the project you are in.
+- Or type `/purge-old`, `/purge-undo`, `/purge-empty` in the composer.
 - The button reports the result inline for a few seconds, e.g.
-  `已清理 12 个旧对话，释放 431.2 MB。`
+  `已清理 12 个旧对话，释放 431.2 MB。已移入回收站，7 天内可用 /purge-undo 恢复。`
+- Clicked it too fast? `/purge-undo` restores the newest batch (existing directories are
+  never overwritten — those items are reported as failures instead).
 - Clicking it with no session open shows `请先打开一个对话再清理。` — nothing is deleted.
+
+## The trash
+
+```text
+$DSH_HOME/sessions/
+├── --D-work-proj-a--/
+├── .purge-trash/
+│   ├── 20261220-211503-812/
+│   │   ├── manifest.json        ← which sessions, how many bytes
+│   │   └── --D-work-proj-a--/
+│   │       └── session-ccc/     ← moved verbatim; /purge-undo moves it back
+```
+
+- A move across volumes cannot be done with `rename()`, so the plugin **refuses the
+  delete and reports an error** rather than silently falling back to `rm`. `--no-trash`
+  is the explicit opt-out.
+- Retention comes from `trashRetentionDays` (default 7). `0` disables automatic
+  pruning — the trash then only shrinks on `/purge-empty`.
 
 ## How it works
 
 | Part | File | Role |
 | --- | --- | --- |
-| Host | `lib/index.js` | Registers the slash commands, scans `$DSH_HOME/sessions`, decides what is safe to delete, removes directories, emits `api-session/removed` so the sidebar drops the rows. |
-| Client | `lib/client.js` | Renders the footer button, reads the active session id from the sessions store, calls the `commands/execute` Remote. |
+| Host | `lib/index.js` | Registers the slash commands, scans `$DSH_HOME/sessions`, decides what is safe to delete, moves batches into/out of `.purge-trash`, emits `api-session/removed` so the sidebar drops the rows. |
+| Client | `lib/client.js` | Renders the footer button, reads the active session id from the sessions store, calls `commands/execute` twice (preview, then run). |
 | Config | `cordis.patch.yml` | Inserts the plugin into the profile tree. |
 
 Notes for anyone hacking on it:
@@ -108,6 +136,8 @@ Notes for anyone hacking on it:
   bundle silently not activate. Chinese strings are written as `\uXXXX` escapes.
 - The button text/dialogs live in `MESSAGES` / `CONFIRM_TEXT` at the top of
   `lib/client.js`.
+- The button round-trips twice (`--dry-run`, then the real run) so the dialog can show
+  real numbers; the slash command is a single call and therefore never prompts.
 
 ## Development
 

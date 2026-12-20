@@ -1,7 +1,7 @@
-import { mkdir, writeFile, readdir, rm } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionPurge, encodeSegment, decodeSegment, projectKey, formatBytes, apply } from "../lib/index.js";
+import { SessionPurge, encodeSegment, decodeSegment, projectKey, formatBytes, parseFlags, apply } from "../lib/index.js";
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -79,7 +79,8 @@ check("formatBytes", formatBytes(1536) === "1.5 KB", formatBytes(1536));
   check("escaped session deleted", (await readdir(projectB)).length === 0, await readdir(projectB));
   check("two removal events", emitted.filter(([e]) => e === "api-session/removed").length === 2, emitted);
   check("decoded id in event", emitted.some(([, p]) => p === "session-ff space"), emitted);
-  check("two commands registered", registered.length === 2, registered.map((r) => r.name));
+  check("four commands registered", registered.length === 4, registered.map((r) => r.name));
+  check("undo and empty registered", ["purge-undo", "purge-empty"].every((name) => registered.some((r) => r.name === name)), registered.map((r) => r.name));
   check("recordInput false", registered.every((r) => r.recordInput === false));
 }
 
@@ -124,6 +125,78 @@ check("formatBytes", formatBytes(1536) === "1.5 KB", formatBytes(1536));
   const purge = new SessionPurge(ctx, { sessionsRoot: join(root, "does-not-exist") });
   const result = await purge.run({ agent: { session: { id: "session-x" } } });
   check("missing root success", result.kind === "success", result);
+}
+
+// 7. purge moves into the trash, undo puts it back
+{
+  await seed();
+  const { ctx } = makeCtx({ sessions: ["session-bbb"] });
+  const purge = new SessionPurge(ctx, { sessionsRoot: root });
+  await purge.emptyTrash();
+  const result = await purge.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  check("purge reports trash hint", result.kind === "success" && result.text.includes("回收站"), result.text);
+  const batches = await purge.listTrash();
+  check("one trash batch", batches.length === 1, batches);
+  check("trash keeps two items", batches[0].items === 2, batches[0]);
+  check("trash keeps bytes", batches[0].bytes === 360 + 480, batches[0].bytes);
+  check("session moved out of project", !(await readdir(projectA)).includes("session-ccc"));
+  const undone = await purge.runUndo({ rawInput: "/purge-undo" });
+  check("undo reports restored", undone.kind === "success" && undone.text.includes("已恢复 2"), undone.text);
+  const back = (await readdir(projectA)).sort();
+  check("undone session is back", back.includes("session-ccc"), back);
+  check("other project restored", (await readdir(projectB)).length === 1, await readdir(projectB));
+  check("trash emptied after undo", (await purge.listTrash()).length === 0);
+}
+
+// 8. purge-empty drops the trash for good
+{
+  await seed();
+  const { ctx } = makeCtx({ sessions: [] });
+  const purge = new SessionPurge(ctx, { sessionsRoot: root });
+  await purge.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  const emptied = await purge.runEmpty();
+  check("empty reports batches", emptied.kind === "success" && emptied.text.includes("已清空回收站"), emptied.text);
+  check("trash is empty after empty", (await purge.listTrash()).length === 0);
+}
+
+// 9. projectOnly narrows the blast radius to the current project
+{
+  await seed();
+  const { ctx } = makeCtx({ sessions: [] });
+  const purge = new SessionPurge(ctx, { sessionsRoot: root });
+  const scoped = await purge.preview({ currentSessionId: "session-ff space", projectOnly: true });
+  check("projectOnly touches only its own project", scoped.deleted.length === 0, scoped.deleted.map((d) => d.sessionId));
+  const wide = await purge.preview({ currentSessionId: "session-ff space" });
+  check("unscoped plan reaches other projects", wide.deleted.length === 3, wide.deleted.map((d) => d.sessionId));
+}
+
+// 10. flag parsing and trash retention
+{
+  check("flag keep", parseFlags("/purge-old --keep=3").keep === 3);
+  check("flag dry-run", parseFlags("/purge-old --dry-run").dryRun === true);
+  check("flag project-only", parseFlags("/purge-old --project-only").projectOnly === true);
+  check("flag list", parseFlags("/purge-undo --list").list === true);
+  check("flags default off", !parseFlags("/purge-old").dryRun && !parseFlags("/purge-old").keep);
+  // `trashRetentionDays: 0` means "never prune automatically", not "drop at once":
+  // the trash may only ever grow when the user asks (/purge-empty).
+  const { ctx } = makeCtx({ sessions: [] });
+  const keepForever = new SessionPurge(ctx, { sessionsRoot: root, trashRetentionDays: 0 });
+  await keepForever.emptyTrash();
+  await keepForever.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  check("zero retention never prunes", (await keepForever.listTrash()).length === 1);
+
+  // Aging batches are dropped by the next purge, older ones only.
+  await seed();
+  const aged = new SessionPurge(ctx, { sessionsRoot: root, trashRetentionDays: 7 });
+  const stale = (await aged.listTrash())[0];
+  const manifestPath = join(stale.dir, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.createdAt = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await aged.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  const afterPrune = await aged.listTrash();
+  check("aged batch pruned by next purge", afterPrune.length === 1, afterPrune);
+  check("fresh batch survives prune", afterPrune[0].stamp !== stale.stamp, [stale.stamp, afterPrune[0]?.stamp]);
 }
 
 await rm(root, { recursive: true, force: true });
