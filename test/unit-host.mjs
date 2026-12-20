@@ -10,10 +10,28 @@ function check(name, cond, extra) {
   console.log(`FAIL ${name}`, extra === undefined ? "" : extra);
 }
 
-function makeCtx({ sessions = [], agents = [], current } = {}) {
+function makeCtx({ sessions = [], agents = [], current, workspaces = [] } = {}) {
   const emitted = [];
   const registered = [];
+  const detachedCalls = [];
+  const attachedCalls = [];
   const commands = { register: (def) => registered.push(def) };
+  const workspaceEntities = workspaces.map((ws) => {
+    const entity = {
+      id: ws.id ?? `ws-${Math.random().toString(16).slice(2)}`,
+      path: ws.path,
+      sessionIds: [...(ws.sessionIds ?? [])],
+      async detachSession(id) {
+        detachedCalls.push([entity.id, id]);
+        entity.sessionIds = entity.sessionIds.filter((value) => value !== id);
+      },
+      async attachSession(id) {
+        attachedCalls.push([entity.id, id]);
+        if (!entity.sessionIds.includes(id)) entity.sessionIds = [...entity.sessionIds, id];
+      },
+    };
+    return entity;
+  });
   const services = {
     sessions: { list: () => sessions.map((id) => ({ id })) },
     agents: {
@@ -22,6 +40,7 @@ function makeCtx({ sessions = [], agents = [], current } = {}) {
     },
     commands,
     logger: { info: () => {} },
+    workspaceRegistry: { list: () => workspaceEntities },
   };
   // The plugin reaches sibling services through ctx.get(name, false), the
   // cordis-safe path that cannot throw the "without inject" proxy error.
@@ -31,7 +50,7 @@ function makeCtx({ sessions = [], agents = [], current } = {}) {
     emit: (event, payload) => emitted.push([event, payload]),
     effect: (fn) => fn(),
   };
-  return { ctx, emitted, registered };
+  return { ctx, emitted, registered, detachedCalls, attachedCalls, workspaceEntities };
 }
 
 const root = join(tmpdir(), `purge-unit-${Date.now()}`);
@@ -197,6 +216,70 @@ check("formatBytes", formatBytes(1536) === "1.5 KB", formatBytes(1536));
   const afterPrune = await aged.listTrash();
   check("aged batch pruned by next purge", afterPrune.length === 1, afterPrune);
   check("fresh batch survives prune", afterPrune[0].stamp !== stale.stamp, [stale.stamp, afterPrune[0]?.stamp]);
+}
+
+// 11. the sidebar row is detached from the workspace registry, and put back on undo
+{
+  await seed();
+  const { ctx, detachedCalls, attachedCalls, workspaceEntities } = makeCtx({
+    sessions: [],
+    workspaces: [
+      {
+        id: "ws-a",
+        path: "D:/work/proj-a",
+        sessionIds: ["session-aaa", "session-bbb", "session-ccc"],
+      },
+    ],
+  });
+  const purge = new SessionPurge(ctx, { sessionsRoot: root });
+  await purge.emptyTrash();
+  const result = await purge.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  check("registry: purge success", result.kind === "success", result);
+  check(
+    "registry: deleted ids detached",
+    detachedCalls.some(([, id]) => id === "session-bbb") && detachedCalls.some(([, id]) => id === "session-ccc"),
+    detachedCalls,
+  );
+  check("registry: current session kept", !detachedCalls.some(([, id]) => id === "session-aaa"), detachedCalls);
+  check(
+    "registry: workspace no longer lists deleted ids",
+    !workspaceEntities[0].sessionIds.includes("session-bbb") && !workspaceEntities[0].sessionIds.includes("session-ccc"),
+    workspaceEntities[0].sessionIds,
+  );
+  const undone = await purge.runUndo({ rawInput: "/purge-undo" });
+  check("registry: undo success", undone.kind === "success", undone);
+  check(
+    "registry: undo re-attaches rows",
+    attachedCalls.some(([, id]) => id === "session-bbb") && attachedCalls.some(([, id]) => id === "session-ccc"),
+    attachedCalls,
+  );
+  check(
+    "registry: restored ids are back in the workspace",
+    workspaceEntities[0].sessionIds.includes("session-bbb") && workspaceEntities[0].sessionIds.includes("session-ccc"),
+    workspaceEntities[0].sessionIds,
+  );
+
+  // A ghost row left by an older build is healed by reconcile().
+  await purge.run({ agent: { session: { id: "session-aaa" } }, rawInput: "/purge-old" });
+  workspaceEntities[0].sessionIds = ["session-aaa", "session-bbb", "session-ccc"];
+  const healed = await purge.reconcile();
+  check("registry: reconcile reports ghost", healed.detached.includes("session-bbb"), healed);
+  check(
+    "registry: reconcile detaches ghost rows",
+    !workspaceEntities[0].sessionIds.includes("session-bbb") && !workspaceEntities[0].sessionIds.includes("session-ccc"),
+    workspaceEntities[0].sessionIds,
+  );
+
+  // Sweep: an id with no directory anywhere under the root is a ghost even when
+  // no manifest ever recorded it.
+  workspaceEntities[0].sessionIds = ["session-aaa", "session-ghost"];
+  const swept = await purge.reconcile();
+  check("registry: sweep catches missing directory", swept.detached.includes("session-ghost"), swept);
+  check(
+    "registry: sweep keeps existing session",
+    workspaceEntities[0].sessionIds.includes("session-aaa"),
+    workspaceEntities[0].sessionIds,
+  );
 }
 
 await rm(root, { recursive: true, force: true });

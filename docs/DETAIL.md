@@ -198,3 +198,27 @@ npm test        # or: node test/unit-host.mjs
 Activation itself (fiber `active`, both commands registered) was verified against the
 application's own cordis by mounting the module in a fresh `Context` with a stub
 `commands` service.
+
+## 10. Registry bookkeeping: the sidebar is a separate list
+
+Moving a session folder away is not enough. The GUI renders the sidebar from the
+`workspace` storage unit (`~/.dsh/storages/workspace.json`), whose
+`tables.workspaces[<id>].sessionIds` array holds the row list. A folder removed without
+touching that array leaves a **ghost row**: it stays visible, and opening it fails.
+
+So `workspaceRegistry` is used, but *optionally* — never in `inject`. Reaching a service
+that is not declared throws `cannot get property "…" without inject`, which would take
+the whole plugin down on hosts that lack it; `ctx.get?.("workspaceRegistry")` returns
+`undefined` there and purging still works (the row then disappears on the next DSH
+restart, which drops ids whose folder is gone).
+
+- Before the rename, `detachSession(id)` on every workspace holding the id; if the
+  rename then throws, `attachSession(id)` puts it back.
+- `/purge-undo` re-attaches each restored id to the workspace whose `path` matches the
+  batch's project directory (`projectKey(path)`), and drops restored ids from the
+  manifest so the next start-up does not re-detach them.
+- `reconcile()` runs on `apply()` and at the start of every `run()`. It removes rows for
+  ids recorded in any trash manifest, and — for folders deleted by something that left
+  no manifest at all — rows whose directory exists nowhere under the sessions root. The
+  second pass is skipped when `scan()` hit `maxSessions`, because a truncated listing
+  would look like "missing" and detach live rows.
